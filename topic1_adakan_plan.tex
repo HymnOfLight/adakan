@@ -1,0 +1,414 @@
+% =====================================================================
+% 选题一执行计划（修订版）：AdaKAN
+% 面向二维椭圆型方程（角点奇异 / 界面间断系数）的
+% 残差驱动自由节点自适应样条 KAN-PINN 求解器
+%
+% 编译方式：xelatex（两遍）。本文件为最小依赖版本，仅需
+% fontspec + Noto CJK 字体；若本机装有 ctex，可自行改用
+% \documentclass{ctexart} 并删除 fontspec 段。
+% 生成日期：2026-06-12
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\setmainfont{Noto Serif CJK SC}
+\setsansfont{Noto Sans CJK SC}
+\XeTeXlinebreaklocale "zh"
+\XeTeXlinebreakskip = 0pt plus 1pt
+
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,array,multirow,longtable}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+
+\linespread{1.12}
+\emergencystretch=2.2em
+\tolerance=2000
+\setlength{\parskip}{0.35em}
+\captionsetup{font=small}
+
+% 醒目提示框（仅依赖 xcolor）
+\newcommand{\keybox}[2]{\par\medskip\noindent\fcolorbox{black!50}{gray!7}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{#1}\quad #2}}\par\medskip}
+
+\newcommand{\stat}[1]{\textcolor{black!60}{\footnotesize（#1）}}
+
+\title{\textbf{选题一执行计划（修订版）}\\[0.4em]
+\large AdaKAN：面向二维椭圆型方程（角点奇异 / 界面间断系数）的\\残差驱动自由节点自适应样条 KAN--PINN 求解器}
+\author{内部研究执行计划}
+\date{2026 年 6 月 12 日}
+
+\begin{document}
+\maketitle
+
+\keybox{执行摘要}{原选题文档（2025-06）声称的核心 Gap——``KAN 尚未被应用于 PINN 框架''——\textbf{已不成立}：PIKAN 文献自 2024 年中爆发，至今已有专门综述、JAX 高效实现、自适应训练方案与正式期刊发表。直接按原方案执行，大概率被任何一位合格审稿人以``增量工作''拒稿。本计划在保留原选题物理场景（二维变系数椭圆方程、间断系数、复杂几何）的前提下，将贡献\textbf{重定位}为：把自适应有限元（AFEM）的 SOLVE--ESTIMATE--\allowbreak MARK--REFINE 循环移植到样条 KAN 的\textbf{内部自由度}上，即由 PDE 残差指示子驱动的\textbf{局部非均匀节点插入与删除}（现有 PIKAN 自适应均为全局均匀网格扩展或按输入分布重置节点），配合界面与角点奇异这一族``硬基准''上的严格评测协议，以及一个范围克制的自由节点样条逼近理论命题。计划周期 24 周，单卡 GPU 可完成，设三个量化决策门（G0/G1/G2），任一门失败均有明确转向预案。主投目标 CMAME（一区），稳健回退 CAMWA / JSC（二区）。}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{文献现状重估与选题重定位（截至 2026-06-12）}
+% =====================================================================
+
+\subsection{原文档声称的 Gap 已失效}
+
+原选题文档第 2.2 节断言：``KAN 尚未被应用于 PINN 框架中''，并据此规划了 EllipKAN。该断言在文档撰写时（2025 年 6 月）即已过时，截至本计划撰写日更是与事实严重不符。经本次网络检索确认（标注``已核验''者均于 2026-06-12 验证存在）：
+
+\begin{enumerate}[leftmargin=2em,itemsep=0.2em]
+  \item \textbf{PIKAN 已成体系并有大规模公平比较。} Shukla、Toscano、Wang、Zou 与 Karniadakis 于 2024 年发表了 MLP 与 KAN 在微分方程与算子网络上的系统性 FAIR 比较（arXiv:2406.02917，正式发表于 CMAME），提出 cPIKAN（Chebyshev 基），并给出关键结论：“原始 B 样条 KAN 在 PINN 场景下精度与效率均不佳；低阶正交多项式变体可与 PINN 持平但鲁棒性不足（不同随机种子可能发散）”~\cite{shukla2024fair}。这一结论同时是对原方案的否定与对新方案的提示：单纯``用 KAN 换掉 MLP''没有出路，必须给 B 样条基一个 MLP 与多项式基\emph{原则上做不到}的能力——而这恰恰是局部节点自适应。
+  \item \textbf{自适应训练已是 PIKAN 的标准配置。} Rigas 等的 jaxKAN 工作（arXiv:2407.17611）系统提出了 PIKAN 的自适应训练方案：周期性“全局均匀”网格扩展、扩展间的优化器状态平滑过渡、残差注意力（RBA）权重与残差自适应配点重采样（RAD）~\cite{rigas2024adaptive}。2025 年 10 月的长篇综述《A Practitioner's Guide to Kolmogorov--Arnold Networks》（arXiv:2510.25781）将``网格扩展 + RAD''描述为当前自适应 PIKAN 的标准做法，并指出 KAN~2.0 已支持训练后（均匀）网格细化~\cite{practitioner2025}。
+  \item \textbf{KAN 综述已经出现。} 除上述指南外，另有《Scientific Machine Learning with Kolmogorov--Arnold Networks》（arXiv:2507.22959）以专门章节梳理 PIKAN 的架构、训练策略与在固体力学、流体与反问题中的应用~\cite{sciml_kan_survey}。一个领域出现两篇综述，意味着``首次结合''类论文的窗口已经关闭。
+  \item \textbf{可学习节点也已有先行者。} Free-Knots KAN（arXiv:2501.09283；另有 CIKM~2025 会议版本）从样条节点角度分析 KAN，推导了节点数上下界，并提出节点位置可学习、强制 $C^2$ 连续的变体~\cite{freeknots2025}。注意其动机是“通用机器学习任务”中的稳定性与参数量，节点由\textbf{梯度下降端到端学习}；这与本计划``由 PDE 残差的后验指示子驱动、按 AFEM 范式离散地插入/删除节点''在机制与应用域上均不同，但它必须作为强制对比基线与必引文献。
+  \item \textbf{界面问题的神经求解器（MLP 侧）已经拥挤。} 代表性工作包括 cusp-capturing PINN（以强制尖点的水平集函数作为附加输入，JCP~2023）~\cite{cusp2023}、AdaI-PINNs（界面分域、各子域自适应激活斜率，arXiv:2406.04626）~\cite{adai2024}、以及 discontinuity-removing PINNs（DR-PINNs，JCP~2025）~\cite{drpinn2025}。这些工作划定了``界面 + NN''的精度参照系，也意味着本计划在界面问题上的主张只能是``样条局部自适应带来的增益''，而非``首次用 NN 解界面问题''。
+\end{enumerate}
+
+\keybox{结论}{原方案的``首次性''叙事已死。继续执行原方案等于向 2024 年中的文献现状投稿。但原方案选定的\emph{物理场景}（角点奇异、间断系数、复杂几何）依然是 PIKAN 文献中评测最薄弱的一族问题，且 B 样条基的\emph{局部}可细化性这一独有结构红利至今未被以 AFEM 的方式系统开采。选题可救，但必须重定位。}
+
+\subsection{经检索初步确认仍可辩护的缝隙}
+
+以下三个缝隙是本计划的立足点。它们在本次检索中未发现直接命中，但 KAN 文献以周为单位增长，\textbf{每个缝隙都必须在 Phase~0 的终核中再次确认}（见第~\ref{sec:timeline}~节决策门 G0）。
+
+\paragraph{G1（核心算法缝隙）：残差指示子驱动的局部非均匀节点插入与删除。}
+现有 PIKAN 自适应是``全局均匀加密''（grid extension：所有边函数的所有区间同步细化）或``按输入分布重置节点''（pykan 的 update grid from samples：节点追随激活值的经验分位数，与 PDE 误差无关）。两者都不是误差驱动的\emph{局部}自适应。AFEM 四十年的经验（Dörfler 标记、收敛性理论）表明：对含点奇异或界面层的椭圆问题，局部加密相对均匀加密有数量级的自由度节省。把这套循环移植到样条 KAN 的节点向量上，并利用 Boehm 节点插入的\emph{无损性}（插入节点后函数严格不变，训练可零震荡热启动）解决 jaxKAN 论文专门处理的``网格更新损失尖峰''问题——这一组合在检索范围内未见先例。
+
+\paragraph{G2（评测缝隙）：椭圆``硬基准''上的严格协议比较。}
+FAIR 比较~\cite{shukla2024fair}覆盖 Helmholtz、Burgers、Allen--Cahn 等标准问题，未覆盖角点奇异（$u\in H^{1+2/3-\varepsilon}$）、高对比度界面、含孔几何这一族对\emph{局部}逼近能力最敏感的问题；界面 PINN 文献则普遍缺少统一参数预算、统一墙钟预算、多种子统计与对自适应 FEM 的诚实对标。一套预登记指标、参数/墙钟双口径匹配、$\geq 5$ 种子、负结果披露的协议本身就是可引用的贡献。
+
+\paragraph{G3（理论缝隙）：自由节点样条逼近理论与 KAN 的接口。}
+对 $x^\alpha$ 型点奇异函数，经典非线性逼近理论（de Boor；DeVore 的 Acta Numerica 综述~\cite{devore1998}）给出：$N$ 个自由节点的 $p$ 次样条达到 $O(N^{-p})$ 量级的最优率，而均匀节点率受 $\alpha$ 限制。KAN 的边函数恰是一维样条，故\emph{至少在一维模型问题与单边函数层面}，可以把这套理论严格地接到 AdaKAN 上，给出``自适应节点必要且充分''的逼近率命题。二维复合情形不做率声明、只做经验验证——这一克制划界既诚实又能与纯经验的 PIKAN 论文拉开档次。
+
+\subsection{重定位后的论文主张}
+
+\begin{description}[leftmargin=2em,itemsep=0.2em]
+  \item[C1（算法）] 提出 AdaKAN：第一个把 AFEM 式 SOLVE--ESTIMATE--\allowbreak MARK--REFINE--\allowbreak COARSEN 循环作用于样条 KAN 内部节点向量的 PIKAN 训练框架，含残差归因指示子、Dörfler 标记、Boehm 无损插入与节点删除。
+  \item[C2（实证）] 在角点奇异 / 高对比度界面 / 含孔几何基准族上，于匹配参数量与匹配墙钟两种口径下，相对均匀扩展 PIKAN、cPIKAN、Free-Knots KAN 与 MLP-PINN 系基线给出系统性精度--成本 Pareto 改进；同时诚实报告与自适应 FEM 的差距。
+  \item[C3（理论）] 一维模型问题上的逼近率命题：对 $r^\alpha$ 型奇异，自适应节点样条 KAN 边函数恢复最优非线性逼近率，均匀节点则受 $\alpha$ 制约（严格证明限于一维与浅层情形，明确声明边界）。
+  \item[C4（基础设施）] 开源 \texttt{adakan} 包与全部基准生成脚本、配置与种子，含节点插入无损性的机器可验证单元测试。
+\end{description}
+
+\keybox{诚实性红线}{(i) 不声称``首次将 KAN 用于 PINN/椭圆方程''——该说法已被文献否定。(ii) 不声称打败自适应 FEM；对这族问题，AFEM 在墙钟口径下大概率仍占优，论文定位是缩小差距并保留无网格 / 可微 / 参数化几何摊销的结构优势。(iii) 所有逼近率声明严格限定在已证明的设定内。(iv) 全部参考文献须通过 Phase~0 引文审计（原选题 PDF 自身存在疑似张冠李戴，见第~\ref{sec:audit}~节）。}
+
+% =====================================================================
+\section{问题定义与数学设定}
+% =====================================================================
+
+\subsection{方程、边界与界面条件}
+
+设 $\Omega\subset\mathbb{R}^2$ 为有界 Lipschitz 区域，$\partial\Omega=\Gamma_D\cup\Gamma_N$，$\Gamma_D\cap\Gamma_N=\varnothing$。求 $u$ 使得
+\begin{equation}\label{eq:pde}
+-\nabla\!\cdot\!\bigl(a(x,y)\,\nabla u\bigr) + c(x,y)\,u = f(x,y) \quad \text{于 } \Omega,
+\qquad u|_{\Gamma_D}=g_D,\qquad a\,\partial_n u|_{\Gamma_N}=g_N,
+\end{equation}
+其中 $a\geq a_{\min}>0$，$c\geq 0$。当 $a$ 沿光滑闭界面 $\Gamma\subset\Omega$ 间断（$\Omega=\Omega_1\cup\Gamma\cup\Omega_2$，$a|_{\Omega_i}=a_i$ 光滑）时，附加标准传输条件
+\begin{equation}\label{eq:jump}
+[u]_\Gamma = 0,\qquad [a\,\partial_n u]_\Gamma = 0 .
+\end{equation}
+此时 $u\in H^1(\Omega)$ 但一般 $u\notin H^2(\Omega)$：梯度沿 $\Gamma$ 法向有跳跃（尖点），且强形式残差在 $\Gamma$ 上无定义，必须分片处理（第~\ref{sec:interface}~节）。
+
+\subsection{样条 KAN 参数化与光滑性}
+
+采用标准 KAN 复合结构 $u_\theta=( \Phi_{L-1}\circ\cdots\circ\Phi_0)(x,y)$，每条边的一维函数取
+\begin{equation}\label{eq:edge}
+\varphi(t) \;=\; w_b\,\mathrm{silu}(t) \;+\; \sum_{i} c_i\, B_{i,p}\bigl(t;\,\boldsymbol{\tau}\bigr),
+\end{equation}
+其中 $B_{i,p}$ 为定义在\textbf{非均匀}节点向量 $\boldsymbol{\tau}=(\tau_0\le\tau_1\le\cdots)$ 上的 $p$ 次 B 样条基（默认 $p=3$），$\{c_i\}$ 与 $w_b$ 可训练。与原始 KAN 的区别仅在于：$\boldsymbol{\tau}$ 不要求均匀，且其拓扑（节点个数与位置）由第~\ref{sec:adakan}~节的外层自适应循环离散地修改，\emph{不}参与梯度下降（与 Free-Knots KAN 的本质区别）。
+
+光滑性注记：$p=3$ 的 B 样条为 $C^2$，其二阶导为连续分段线性，故强形式残差 $r(x)= -\nabla\!\cdot\!(a\nabla u_\theta)+cu_\theta-f$ 处处有定义且几乎处处可微；配点应避开节点像集的零测集（实现上：配点随机抖动即可）。输入经仿射归一到 $[-1,1]^2$；隐层激活经 $\tanh$ 压回样条定义域（沿用 KAN~2.0 惯例），并保留 jaxKAN 的定义域自适应作为兜底。
+
+% =====================================================================
+\section{核心方法：AdaKAN}\label{sec:adakan}
+% =====================================================================
+
+\subsection{总体结构：AFEM 循环的 KAN 移植}
+
+AdaKAN 的外层循环与 AFEM 严格对应（表~\ref{tab:afem}）。关键设计判断：自适应作用在\textbf{模型自由度}（节点向量）上，与作用在\textbf{采样分布}上的 RAD~\cite{wu2023rad}正交，二者可叠加；消融实验（第~\ref{sec:ablation}~节）将分别量化两路自适应的贡献，这是对 jaxKAN 路线的直接增量论证。
+
+\begin{table}[htbp]
+\centering\small
+\caption{AFEM 与 AdaKAN 的逐项对应}
+\label{tab:afem}
+\begin{tabular}{@{}lll@{}}
+\toprule
+AFEM 阶段 & AFEM 实体 & AdaKAN 实体 \\
+\midrule
+SOLVE & 当前网格上解线性系统 & 当前节点向量下训练 $T_{\mathrm{inner}}$ 步 \\
+ESTIMATE & 单元后验误差估计子 $\eta_K$ & 样条区间残差归因指示子 $\eta_{e,j}$（式~\ref{eq:indicator}） \\
+MARK & Dörfler 整体标记 & 同款 Dörfler 标记（式~\ref{eq:dorfler}） \\
+REFINE & 单元二分 & Boehm 节点插入（式~\ref{eq:boehm}，无损） \\
+COARSEN & 单元合并 & 节点删除 + 最小二乘投影（带回退保护） \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{残差归因指示子（ESTIMATE）}
+
+设第 $\ell$ 层边 $e$ 的输入预激活为 $z_e(x)$，其节点向量将定义域切成区间 $\{I_{e,j}\}_j$。对一批配点 $\mathcal{S}$，定义
+\begin{equation}\label{eq:indicator}
+\eta_{e,j}^2 \;=\; \frac{1}{|\mathcal{S}_{e,j}|+\epsilon}\sum_{x\in \mathcal{S}_{e,j}} \omega(x)\, r(x)^2,
+\qquad \mathcal{S}_{e,j}=\{\,x\in\mathcal{S}: z_e(x)\in I_{e,j}\,\},
+\end{equation}
+即：把每个配点的 PDE 残差\emph{归因}到该样本在每条边上实际激活的样条区间。$\omega(x)$ 为可选显著性权重（默认 $\omega\equiv 1$；备选 $\omega=\|\partial r/\partial c_{(e,j)}\|$，用以过滤``残差大但该区间无能为力''的归因噪声，作为消融项）。直觉与几何解释：对第一层边（输入为 $x$ 或 $y$），区间 $I_{e,j}$ 对应 $\Omega$ 中的轴对齐条带，局部加密等价于张量积式空间细化；对深层边，区间经前层非线性弯曲，实现\emph{非轴对齐}的弯曲细化——这是 KAN 相对张量积样条（如 IGA 的层级 B 样条）在表达上的差异点，论文中值得用可视化专门呈现。
+
+\subsection{标记与无损插入（MARK / REFINE）}
+
+按 Dörfler 准则取最小标记集 $\mathcal{M}$：
+\begin{equation}\label{eq:dorfler}
+\sum_{(e,j)\in\mathcal{M}} \eta_{e,j}^2 \;\geq\; \theta_D \sum_{(e,j)} \eta_{e,j}^2,
+\qquad \theta_D\in(0,1),\ \text{默认 } \theta_D=0.4 .
+\end{equation}
+对每个被标记区间，在其内部（默认中点；备选残差加权质心）插入新节点 $\hat\tau\in[\tau_j,\tau_{j+1})$。由 Boehm 算法，新系数为旧系数的凸组合：
+\begin{equation}\label{eq:boehm}
+\tilde c_i=\alpha_i c_i+(1-\alpha_i)c_{i-1},\qquad
+\alpha_i=\begin{cases}1,& i\le j-p,\\[2pt] \dfrac{\hat\tau-\tau_i}{\tau_{i+p}-\tau_i},& j-p+1\le i\le j,\\[6pt] 0,& i\ge j+1,\end{cases}
+\end{equation}
+且插入后样条函数\textbf{逐点严格不变}。这给出两个直接红利：(i) 损失在细化瞬间零跳变，从机制上消除 jaxKAN 需用``自适应状态过渡''专门缓解的网格更新损失尖峰~\cite{rigas2024adaptive}；(ii) 单元测试可机器验证（$\|\varphi_{\text{前}}-\varphi_{\text{后}}\|_\infty<10^{-12}$）。插入仅改变受影响边的局部坐标，优化器（Adam）对新增系数置零矩、对沿袭系数按 $\alpha_i$ 凸组合迁移一阶/二阶矩，并施加短程学习率重热。
+
+\subsection{节点删除（COARSEN）}
+
+每 $K_c$ 个外层周期检查一次：若区间 $(e,j)$ 连续多次满足 $\eta_{e,j}^2<\tau_c\cdot\overline{\eta^2}$ 且该边在该区段的二阶差分（局部曲率代理）低于阈值，则删除一个节点并以最小二乘把样条投影回缩减空间；若投影造成局部数据/残差损失增幅超过 $\varepsilon_c$ 则回退。删点的作用是防止自由度只增不减、保证与``均匀扩展''基线在\emph{相同参数预算}下可比，这是 C2 主张成立的前提。
+
+\subsection{损失、权重平衡与边界施加}
+
+总损失
+\begin{equation}\label{eq:loss}
+\mathcal{L} \;=\; \lambda_r \mathcal{L}_r \;+\; \lambda_N \mathcal{L}_N \;+\; \lambda_\Gamma \mathcal{L}_\Gamma \;(+\,\lambda_D \mathcal{L}_D),
+\end{equation}
+其中 $\mathcal{L}_r$ 为（分片）强形式残差均方，$\mathcal{L}_N$、$\mathcal{L}_\Gamma$ 分别为 Neumann 与界面条件项。Dirichlet 默认\textbf{硬施加}：$\hat u = \tilde g_D + \phi_D\cdot u_\theta$，$\phi_D$ 为近似距离函数（R 函数 / 水平集构造，参照 Sukumar--Srivastava~\cite{sukumar2022}），$\mathcal{L}_D$ 仅在软施加消融中启用。各 $\lambda$ 用梯度范数 / NTK 类平衡并做 EMA 更新~\cite{wang2021grad,wang2022ntk}。优化：Adam（带重热日程）$\to$ 末段 L-BFGS 精修；配点重采样用 RAD~\cite{wu2023rad}，作为可开关的正交模块。
+
+\subsection{界面处理}\label{sec:interface}
+
+\textbf{方案 A（主线）：分片 KAN + 传输条件配点。} $\Omega_1,\Omega_2$ 各设一个 AdaKAN，在 $\Gamma$ 上采样点集强制 $[\hat u]=0$ 与 $[a\,\partial_n \hat u]=0$（进入 $\mathcal{L}_\Gamma$）。残差分片定义，回避强形式在 $\Gamma$ 上的无定义问题；自适应预期会把第一层节点向界面投影区间聚集，这本身是论文的可视化卖点。
+
+\textbf{方案 B（消融）：尖点特征输入。} 单网络，附加输入 $|\phi_\Gamma(x,y)|$（cusp-capturing 思路~\cite{cusp2023}），考察``架构自适应''与``特征工程''的互补性。
+
+\textbf{方案 C（消融）：能量（Deep Ritz）形式。} 极小化 $J(v)=\int_\Omega(\tfrac12 a|\nabla v|^2+\tfrac12 c v^2-fv)\,\mathrm{d}x-\int_{\Gamma_N}g_N v\,\mathrm{d}s$~\cite{eyu2018}，只需一阶导，传输条件自然满足；代价是变分崩塌与积分误差风险。高对比度场景（$a_2/a_1\ge 10^2$）若方案 A 病态，C 升级为主线。
+
+\begin{algorithm}[htbp]
+\caption{AdaKAN 训练循环（单网络情形；分片情形对每片独立执行）}
+\begin{algorithmic}[1]
+\State 初始化：均匀节点（每边 $G_0=8$ 个内部区间），硬 Dirichlet 包装，$\lambda$ 初值
+\For{外层周期 $m=1,\dots,M$ 或直至自由度预算 / 误差目标命中}
+  \State \textbf{SOLVE：}以 Adam 训练 $T_{\mathrm{inner}}$ 步（含 RAD 重采样、$\lambda$ 平衡 EMA 更新）
+  \State \textbf{ESTIMATE：}在稠密探针集上计算 $r(x)$，按式~(\ref{eq:indicator}) 聚合 $\eta_{e,j}$
+  \State \textbf{MARK：}按式~(\ref{eq:dorfler}) 取标记集 $\mathcal{M}$
+  \State \textbf{REFINE：}对 $\mathcal{M}$ 中区间执行 Boehm 插入（式~\ref{eq:boehm}），迁移优化器矩，学习率重热
+  \If{$m \bmod K_c = 0$} \State \textbf{COARSEN：}低指示子区间删点 + 最小二乘投影，失败则回退 \EndIf
+\EndFor
+\State 末段 L-BFGS 精修；输出 $\hat u$ 与节点分布诊断图
+\end{algorithmic}
+\end{algorithm}
+
+% =====================================================================
+\section{实验设计}
+% =====================================================================
+
+\subsection{基准问题族（全部带精确解或过杀参照）}
+
+\paragraph{B1：L 形域角点奇异。}
+$\Omega=(-1,1)^2\setminus\bigl([0,1)\times(-1,0]\bigr)$，凹角张角 $3\pi/2$，以角点为原点取极坐标 $\theta\in[0,3\pi/2]$。解 Laplace 方程，精确解
+\begin{equation}
+u(r,\theta)=r^{2/3}\sin\!\bigl(\tfrac{2\theta}{3}\bigr)\in H^{1+2/3-\varepsilon}(\Omega),
+\end{equation}
+Dirichlet 边值由精确解给出。考察点：节点是否自发向角点几何级数聚集；$H^1$ 误差是否突破均匀基线的奇异性瓶颈。
+
+\paragraph{B2：圆界面间断系数（解析可验）。}
+$\Omega=(-1,1)^2$，界面 $\Gamma=\{r=r_0\}$（$r_0=0.5$），$a=a_1$（$r<r_0$）、$a=a_2$（$r>r_0$），$c=0$。取
+\begin{equation}\label{eq:b2}
+u_1=\frac{r^3}{a_1}\ (r\le r_0),\qquad
+u_2=\frac{r^3}{a_2}+r_0^3\Bigl(\frac{1}{a_1}-\frac{1}{a_2}\Bigr)\ (r>r_0),\qquad
+f=-9r \ \text{（全域）}.
+\end{equation}
+逐项可验：$[u]_\Gamma=0$；通量 $a_i\,\partial_r u_i=3r^2$ 跨界面连续；二维 $\Delta r^3=9r$ 给出 $-a_i\Delta u_i=-9r$，与 $f$ 一致且全域光滑。梯度在界面跳跃比为 $a_1/a_2$，取对比度 $a_2/a_1\in\{10,10^2,10^3\}$ 做难度阶梯。\textbf{实施前置任务}：上述推导写入论文附录并以符号计算（SymPy）机器复核——这是本组一贯的反伪造流程。
+
+\paragraph{B3：含孔复杂几何（过杀 FEM 参照）。}
+$(-1,1)^2$ 挖去 2--3 个随机圆孔 / 一个花瓣孔，光滑 $a$，混合边界。无解析解，参照解取自适应 $P_2$ FEM、自由度 $\geq 10^6$、并以两级网格 Richardson 外推确认参照自身误差低于被测误差两个量级。
+
+\paragraph{B4（冲刺项，非交付承诺）：Kellogg 棋盘格。}
+四象限系数棋盘格，精确解 $u=r^\gamma\mu(\theta)$，$\gamma$ 可远小于 1，是界面 + 角点叠加的极限难度基准。角向函数与 $\gamma$ 的常数推导单列任务（1 周），推导失败或时间不允许则砍掉，不影响主线。
+
+\subsection{基线与对比对象}
+
+\begin{table}[htbp]
+\centering\small
+\caption{基线清单。所有 NN 方法共享同一训练预算协议。}
+\begin{tabular}{@{}lp{8.6cm}@{}}
+\toprule
+基线 & 说明 \\
+\midrule
+MLP-PINN & $\tanh$ MLP，参数量匹配；PINN 文献默认参照 \\
+SA-PINN & 软注意力自适应权重~\cite{mcclenny2023}，代表权重侧自适应 \\
+PIKAN（均匀扩展） & jaxKAN 式全局网格扩展 + 状态过渡~\cite{rigas2024adaptive}，\textbf{最关键对照}：与 AdaKAN 唯一差异是``均匀 vs.\ 局部'' \\
+cPIKAN & Chebyshev 基~\cite{shukla2024fair}；无局部节点概念，用以论证局部自适应是样条基独有红利 \\
+Free-Knots KAN & 梯度学习节点~\cite{freeknots2025}；对照``连续学节点''与``离散误差驱动插点'' \\
+自适应 FEM & FEniCSx，$P_1/P_2$ + 残差估计子 + Dörfler；作为诚实的传统方法标尺，\emph{不}宣称击败 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{评测协议（预登记）}
+
+误差度量：相对 $L^2$、$H^1$ 半范、能量范数 $|||v|||_a^2=\int a|\nabla v|^2+cv^2$，一律在过杀积分网格（B1/B2 为 $2048^2$ 张量 Gauss，B3 为参照 FEM 网格积分点）上计算。两种匹配口径：(i) 参数匹配（同可训练参数数 $\pm5\%$）；(ii) 墙钟匹配（同 GPU、同实现栈、同总时长）。每个配置 $\geq 5$ 个随机种子，报告中位数与四分位距，禁止只报最好种子；发散种子计入并单独披露（FAIR 比较已指出 KAN 系方法存在种子级发散~\cite{shukla2024fair}，回避这一点等于授人以柄）。各方法超参搜索预算对等（每法 20 组随机搜索，搜索空间预先写入配置文件）。主图为``误差--自由度''与``误差--墙钟''双 Pareto 曲线。本协议在动手跑主实验前冻结并存档（git tag），任何事后改动须在论文中披露。
+
+\subsection{消融矩阵}\label{sec:ablation}
+
+A1 关闭节点自适应（固定 $G_0$）；A2 局部插入 $\to$ 全局均匀扩展（同自由度终点）；A3 残差驱动 $\to$ 输入分布驱动（pykan 默认 grid update）；A4 硬 vs.\ 软 Dirichlet；A5 有 / 无删点；A6 分片强形式 vs.\ 能量形式（界面基准）；A7 有 / 无 RAD（论证两路自适应正交可叠加）；A8 指示子权重 $\omega\equiv1$ vs.\ 显著性加权。A2 与 A3 是论文成立与否的命门，置于最高优先级。
+
+\subsection{算力预算}
+
+主矩阵约 $4$ 基准 $\times 7$ 方法 $\times 5$ 种子 $=140$ 次运行，消融约 $8\times2\times5=80$ 次，超参搜索约 $7\times20=140$ 次短程运行；按单次 10--25 分钟（二维椭圆、$\leq 5\times10^4$ 配点、单卡）估计，总量 $\approx 120$--$180$ GPU·小时，单张 RTX~4090 级别显卡在日历时间内完全可消化。二阶导用 forward-over-reverse 组合（JAX：\texttt{jvp}$\circ$\texttt{grad}）按维计算 $\partial_{xx},\partial_{yy}$，避免整 Hessian。
+
+% =====================================================================
+\section{理论模块（可选，建议执行）}
+% =====================================================================
+
+\paragraph{命题草案（一维锚点）。}
+考虑 $[0,1]$ 上 $u(x)=x^\alpha$（$0<\alpha<p$，非整数）或一维界面模型 $-(a u')'=f$（$a$ 分片常数）的解。则：(i) 存在 $N$ 个内部节点的 $p$ 次自由节点样条 $s_N$（节点向奇异点几何级数聚集）使 $\|u-s_N\|_{H^1}\leq C N^{-p}$；(ii) 任意\emph{均匀}节点样条的最佳 $H^1$ 逼近率不超过 $N^{-(\alpha-1/2)}$ 量级（受奇异指数制约）；(iii) 因 KAN 单条边函数即为此类样条加一个光滑残差项，结论 (i)(ii) 原样适用于深度为 1 的样条 KAN，并给出 AdaKAN 局部加密策略的存在性背书。
+
+\paragraph{证明路线与诚实边界。}
+(i) 为构造性：几何聚集节点 + 局部多项式逼近 + 标准样条拟插值稳定性，属经典非线性逼近教科书内容~\cite{devore1998}，工作量在于把常数与范数核对干净；(ii) 用奇异点附近的逼近下界标准论证。\textbf{明确不声称}：深度 $\geq 2$ 的复合情形的逼近率、训练（优化）能否达到该率。二维仅做经验验证：以 B1 的节点分布图对照理论预言的几何级数聚集。该模块预计 3--4 周（与实验并行），失败（常数核不拢或发现既有文献已给出 KAN 版本）则降级为``引用经典理论的讨论段''，不阻塞投稿。
+
+% =====================================================================
+\section{工程实施}
+% =====================================================================
+
+包名 \texttt{adakan}，JAX 为主栈（\texttt{jit}/\texttt{vmap}/forward-over-reverse 二阶导；可参考 jaxKAN 的实现经验~\cite{rigas2024adaptive}），PyTorch 仅作交叉验证。模块划分：\texttt{splines/}（非均匀 B 样条求值与各阶导、Boehm 插入、删点投影）、\texttt{models/}（AdaKAN、MLP、cKAN、free-knots 复现层）、\texttt{losses/}（强形式 / 能量形式、硬 BC 包装、$\lambda$ 平衡）、\texttt{adapt/}（estimator / marker / refiner / coarsener）、\texttt{bench/}（B1--B4 精确解与 FEM 参照生成，FEniCSx 或 scikit-fem）、\texttt{exp/}（冻结配置、种子、汇总脚本）。强制单元测试：插入无损性（$\|\varphi_{\text{前}}-\varphi_{\text{后}}\|_\infty<10^{-12}$）、B2 精确解的 PDE / 跳跃条件符号复核、各阶样条导数与有限差分交叉验证。基线实现一律先在原论文报告的问题上复现到其声称量级，再进入主矩阵——防止``稻草人基线''指控。
+
+% =====================================================================
+\section{时间表与决策门}\label{sec:timeline}
+% =====================================================================
+
+\begin{table}[htbp]
+\centering\small
+\caption{24 周计划（理论模块与 W12--W17 并行）}
+\begin{tabular}{@{}llp{8.2cm}@{}}
+\toprule
+周次 & 阶段 & 内容与交付物 \\
+\midrule
+W1--W2 & Phase 0 & 文献终核（G1--G3 缝隙逐条再检索）；引文全量审计；评测协议冻结。\textbf{决策门 G0} \\
+W3--W6 & 基建 & \texttt{splines/} 与单测；MLP-PINN / 均匀 PIKAN 基线在 B1 上复现达标；FEM 参照管线 \\
+W7--W11 & 核心 & AdaKAN 全循环（指示子 / 标记 / 插入 / 删点）；B1、B2 主结果。\textbf{决策门 G1} \\
+W12--W14 & 界面 & 分片方案 A 主线；方案 B / C 消融；高对比度阶梯 \\
+W15--W17 & 全矩阵 & B1--B3 全部基线 $\times$ 种子；消融 A1--A8；（冲刺 B4）。\textbf{决策门 G2} \\
+W12--W18 & 理论 & 一维命题证明与机器辅助核对（并行轨道） \\
+W18--W20 & 收尾 & 图表定稿、负结果附录、复现包封装 \\
+W21--W24 & 成稿 & 论文写作、内部红队评审（沿用本组评审流程）、投稿 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{description}[leftmargin=2em,itemsep=0.25em]
+  \item[G0（W2 末）] 若发现 2025--2026 年已有``残差驱动局部节点自适应 PIKAN''同 scope 工作：转向 P1（收缩为界面专用 + 理论主导版本，降档 CAMWA/JSC）或 P2（转为严格基准 / 协议论文）或 P3（放弃，资源转回 INLIM / 选题四）。
+  \item[G1（W11 末）] 量化标准：参数匹配口径下，AdaKAN 在 B1 与 B2（对比度 $10^2$）上的中位相对 $L^2$ 误差须 $\leq$ 均匀扩展 PIKAN 的 $1/3$，且无种子级发散恶化。未达标：先排查指示子归因质量（A8）与重热日程；两周内仍未达标则按 P2 重新定位主张（自适应带来的是稳健性 / 自由度节省而非精度量级），目标期刊降档。
+  \item[G2（W17 末）] 全矩阵结果与 G1 结论一致、消融 A2/A3 方向正确 $\Rightarrow$ 按第~\ref{sec:venue}~节主线投递；出现矛盾则补实验两周并在论文中如实陈述边界。
+\end{description}
+
+% =====================================================================
+\section{风险登记}
+% =====================================================================
+
+\begin{table}[htbp]
+\centering\small
+\caption{风险登记表（P = 主观概率，I = 影响）}
+\begin{tabular}{@{}p{3.6cm}ccp{7.6cm}@{}}
+\toprule
+风险 & P & I & 缓解 \\
+\midrule
+R1 核心缝隙被抢发 & 中高 & 高 & G0 终核 + 每月文献扫描；以理论命题 + 协议严谨性差异化；P1--P3 预案 \\
+R2 B 样条 KAN 训练慢 / 不稳（FAIR 比较已警示） & 中 & 中 & JAX 高效实现；插入无损热启动；发散种子如实披露并分析 \\
+R3 插点后优化震荡 & 中 & 中 & Boehm 无损性从机制上消除函数跳变；矩迁移 + 学习率重热；监控插入前后 100 步损失曲线 \\
+R4 高对比度病态（$a_2/a_1=10^3$） & 中 & 中 & 能量形式升主线；输入输出尺度化；该档位允许只报告部分成功并讨论 \\
+R5 墙钟口径全面输给 AFEM & 高 & 中 & 论文定位预先不押注此点；主张限定于 NN 方法内部比较 + 无网格结构优势 \\
+R6 审稿人 KAN 审美疲劳 & 中高 & 高 & 理论命题 + AFEM 嫁接叙事 + 预登记协议三件套拉开与灌水 PIKAN 论文的辨识度；related work 直面综述~\cite{practitioner2025,sciml_kan_survey}逐条划界 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{目标期刊重估与投递策略}\label{sec:venue}
+% =====================================================================
+
+原文档对 JCP / SISC 的乐观判断基于``首次结合''叙事，现已不成立，须按重定位后的贡献重估：
+
+\begin{table}[htbp]
+\centering\small
+\caption{投递目标（命中率为主观估计，区间仅供内部决策）}
+\begin{tabular}{@{}lcp{6.9cm}c@{}}
+\toprule
+期刊 & 分区 & 前提条件 & 主观命中率 \\
+\midrule
+CMAME & 1 区 & G1+G2 通过，理论命题成立；PIKAN 主战场，FAIR 比较与 DR-PINN 均在此 / JCP 发表 & 25--40\% \\
+J.\ Comput.\ Phys. & 1 区 & 同上且算法新意被认可；``又一篇 KAN''风险最高 & 15--30\% \\
+CAMWA & 2 区 & G1 通过即可（主张可降为稳健性 / 自由度节省） & 55--70\% \\
+J.\ Sci.\ Comput. & 2 区 & 理论模块成立时优先于 CAMWA & 40--55\% \\
+Eng.\ Anal.\ Bound.\ Elem. & 2 区 & 兜底；PIKAN 应用类论文集中地 & $>$70\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+策略树：门全过 $\to$ CMAME 主投；CMAME 拒但意见可修 $\to$ 大修后 JCP 或 JSC；G1 仅部分达标 $\to$ 直投 CAMWA；G0 触发 P2 $\to$ 基准论文投 CAMWA / EABE。SISC 仅在理论模块意外做强（例如把率结果推到深度 2 的某个可控子类）时考虑，默认不列入。
+
+% =====================================================================
+\section{可复现性、交付物与引文审计}\label{sec:audit}
+% =====================================================================
+
+交付物：(i) \texttt{adakan} 开源仓库（代码、冻结配置、种子、全部图表的一键再生脚本）；(ii) B1--B3 基准定义与参照解生成器（独立可复用，服务 G2 主张）；(iii) 论文主文 + 负结果与发散种子附录；(iv) B2 / B4 精确解的符号复核脚本。
+
+\paragraph{引文审计警示（Phase 0 强制项）。}
+原选题 PDF 自身的参考文献存在疑似错配，至少包括：表 1 将 ``Jagtap et al.\ (2020), CMAME'' 描述为``自适应激活函数 PINN''，但其文献列表第 8 条（CMAME 365:113028）对应的是守恒型 cPINN~\cite{jagtap2020cpinn}；自适应激活函数论文应为 JCP 404:109136~\cite{jagtap2020adaptive}。二者主题不同，混引会在 related work 中直接暴露。Phase 0 须对本计划与原 PDF 的全部条目执行逐条核验（标题--作者--期刊--卷页--DOI 五字段比对），未过审条目一律不得进入论文稿。
+
+% =====================================================================
+\begin{thebibliography}{99}\small
+\itemsep 0.15em
+
+\bibitem{liu2024kan} Liu, Z., Wang, Y., Vaidya, S., Ruehle, F., Halverson, J., Solja\v{c}i\'{c}, M., Hou, T.~Y., Tegmark, M. \emph{KAN: Kolmogorov--Arnold Networks}. arXiv:2404.19756; ICLR 2025. \stat{已核验：存在与主张，2026-06-12}
+
+\bibitem{shukla2024fair} Shukla, K., Toscano, J.~D., Wang, Z., Zou, Z., Karniadakis, G.~E. \emph{A comprehensive and FAIR comparison between MLP and KAN representations for differential equations and operator networks}. arXiv:2406.02917; Comput.\ Methods Appl.\ Mech.\ Eng.\ (2024). \stat{已核验}
+
+\bibitem{rigas2024adaptive} Rigas, S. 等. \emph{Adaptive training of grid-dependent physics-informed Kolmogorov--Arnold networks}（jaxKAN）. arXiv:2407.17611. \stat{已核验；正式出版信息 Phase 0 补全}
+
+\bibitem{freeknots2025} \emph{Free-Knots Kolmogorov--Arnold Network: on the analysis of spline knots and advancing stability}. arXiv:2501.09283；会议版本见 CIKM 2025（\emph{Adaptive Spline Networks in the Kolmogorov--Arnold Framework}）. \stat{已核验；作者名单 Phase 0 补全}
+
+\bibitem{sciml_kan_survey} \emph{Scientific machine learning with Kolmogorov--Arnold networks}（综述，含 PIKAN 专章）. arXiv:2507.22959. \stat{已核验}
+
+\bibitem{practitioner2025} \emph{A practitioner's guide to Kolmogorov--Arnold networks}（综述，含自适应 PIKAN 训练现状）. arXiv:2510.25781. \stat{已核验}
+
+\bibitem{cusp2023} Tseng, Y.-H., Lin, T.-S., Hu, W.-F., Lai, M.-C. \emph{A cusp-capturing PINN for elliptic interface problems}. arXiv:2210.08424; J.\ Comput.\ Phys.\ (2023). \stat{已核验}
+
+\bibitem{adai2024} \emph{Adaptive Interface-PINNs (AdaI-PINNs): an efficient physics-informed neural networks framework for interface problems}. arXiv:2406.04626. \stat{已核验；作者名单 Phase 0 补全}
+
+\bibitem{drpinn2025} \emph{Novel and general discontinuity-removing PINNs for elliptic interface problems}. J.\ Comput.\ Phys.\ (2025). \stat{已核验存在；卷页 / DOI Phase 0 补全}
+
+\bibitem{raissi2019} Raissi, M., Perdikaris, P., Karniadakis, G.~E. \emph{Physics-informed neural networks: a deep learning framework for solving forward and inverse problems involving nonlinear PDEs}. J.\ Comput.\ Phys.\ 378:686--707 (2019). \stat{高置信}
+
+\bibitem{wang2021grad} Wang, S., Teng, Y., Perdikaris, P. \emph{Understanding and mitigating gradient flow pathologies in physics-informed neural networks}. SIAM J.\ Sci.\ Comput.\ 43(5):A3055--A3081 (2021). \stat{待核验：卷页}
+
+\bibitem{wang2022ntk} Wang, S., Yu, X., Perdikaris, P. \emph{When and why PINNs fail to train: a neural tangent kernel perspective}. J.\ Comput.\ Phys.\ 449:110768 (2022). \stat{待核验：卷页}
+
+\bibitem{sukumar2022} Sukumar, N., Srivastava, A. \emph{Exact imposition of boundary conditions with distance functions in physics-informed deep neural networks}. Comput.\ Methods Appl.\ Mech.\ Eng.\ 389:114333 (2022). \stat{待核验：卷页}
+
+\bibitem{wu2023rad} Wu, C. 等. \emph{A comprehensive study of non-adaptive and residual-based adaptive sampling for physics-informed neural networks}. Comput.\ Methods Appl.\ Mech.\ Eng.\ 403:115671 (2023). \stat{待核验：卷页}
+
+\bibitem{mcclenny2023} McClenny, L.~D., Braga-Neto, U.~M. \emph{Self-adaptive physics-informed neural networks using a soft attention mechanism}. J.\ Comput.\ Phys.\ 474 (2023). \stat{待核验：文章号}
+
+\bibitem{dorfler1996} D\"orfler, W. \emph{A convergent adaptive algorithm for Poisson's equation}. SIAM J.\ Numer.\ Anal.\ 33(3):1106--1124 (1996). \stat{待核验：卷页}
+
+\bibitem{boehm1980} Boehm, W. \emph{Inserting new knots into B-spline curves}. Computer-Aided Design 12(4):199--201 (1980). \stat{待核验：卷页}
+
+\bibitem{devore1998} DeVore, R.~A. \emph{Nonlinear approximation}. Acta Numerica 7:51--150 (1998). \stat{待核验：卷页}
+
+\bibitem{eyu2018} E, W., Yu, B. \emph{The Deep Ritz method: a deep learning-based numerical algorithm for solving variational problems}. Commun.\ Math.\ Stat.\ 6(1):1--12 (2018). \stat{待核验：卷页}
+
+\bibitem{jagtap2020adaptive} Jagtap, A.~D., Kawaguchi, K., Karniadakis, G.~E. \emph{Adaptive activation functions accelerate convergence in deep and physics-informed neural networks}. J.\ Comput.\ Phys.\ 404:109136 (2020). \stat{待核验：卷页}
+
+\bibitem{jagtap2020cpinn} Jagtap, A.~D., Kharazmi, E., Karniadakis, G.~E. \emph{Conservative physics-informed neural networks on discrete domains for conservation laws}. Comput.\ Methods Appl.\ Mech.\ Eng.\ 365:113028 (2020). \stat{待核验：卷页}
+
+\end{thebibliography}
+
+\bigskip
+\noindent\textcolor{black!55}{\footnotesize 文献状态标注说明：``已核验''指 2026-06-12 经网络检索确认条目存在且本文转述的主张与来源一致；``待核验''指基于高置信记忆给出、须在 Phase 0 引文审计中以五字段比对（标题--作者--期刊--卷页--DOI）确认后方可写入论文稿。}
+
+\end{document}
