@@ -19,6 +19,7 @@ __all__ = [
     "grad_scalar",
     "second_derivs",
     "laplacian",
+    "normal_derivative",
     "poisson_residual",
     "divergence_form_residual",
 ]
@@ -53,6 +54,16 @@ def second_derivs(u, params, X):
 def laplacian(u, params, X):
     """``Δu = Σ_k ∂²u/∂x_k²`` at each point (shape ``(N,)``)."""
     return jnp.sum(second_derivs(u, params, X), axis=1)
+
+
+def normal_derivative(u, params, X, normals):
+    """Directional derivative ``∂u/∂n = ∇u · n`` at each point of ``X``.
+
+    ``normals`` has shape ``(N, d)`` (need not be normalised; the caller
+    supplies unit normals when a true normal derivative is wanted).
+    """
+    g = grad_scalar(u, params, X)
+    return jnp.sum(g * jnp.asarray(normals), axis=1)
 
 
 def poisson_residual(u, params, X, f):

@@ -17,7 +17,7 @@ import numpy as np
 
 from .estimate import residual_indicators
 from .mark import dorfler_mark
-from .refine import apply_refinement, zeros_like_params
+from .refine import apply_refinement, apply_uniform_refinement, zeros_like_params
 from .coarsen import apply_coarsening
 
 __all__ = ["AdamState", "AdaKANSolver"]
@@ -83,8 +83,20 @@ class AdaKANSolver:
 
     def run(self, params, probe_X, outer_cycles: int = 6, inner_steps: int = 200,
             theta: float = 0.4, max_marks=None, reheat_steps: int = 0, reheat_lr=None,
-            coarsen_every: int = 0, tau_c: float = 0.1, callback=None, verbose: bool = False):
-        """Run the full adaptive solve and return ``(params, state, history)``."""
+            coarsen_every: int = 0, tau_c: float = 0.1, adapt_mode: str = "local",
+            callback=None, verbose: bool = False):
+        """Run the full adaptive solve and return ``(params, state, history)``.
+
+        ``adapt_mode``:
+
+        * ``"local"`` -- residual-indicator-driven Dörfler-marked local
+          refinement (AdaKAN, the proposed method);
+        * ``"uniform"`` -- global uniform grid extension every cycle (the
+          jaxKAN-style baseline);
+        * ``"none"`` -- no refinement (fixed grid).
+        """
+        if adapt_mode not in ("local", "uniform", "none"):
+            raise ValueError("adapt_mode must be 'local', 'uniform' or 'none'")
         state = self.init_state(params)
         history = []
         probe_X = jnp.atleast_2d(jnp.asarray(probe_X))
@@ -92,7 +104,13 @@ class AdaKANSolver:
         for cycle in range(outer_cycles):
             params, state, loss = self.train_inner(params, state, inner_steps)
 
-            if self.residual_fn is not None and cycle < outer_cycles - 1:
+            do_adapt = adapt_mode != "none" and cycle < outer_cycles - 1
+            if do_adapt and adapt_mode == "uniform":
+                params, state, info = apply_uniform_refinement(self.network, params, state)
+                if reheat_steps:
+                    params, state, loss = self.train_inner(
+                        params, state, reheat_steps, lr=reheat_lr or self.lr)
+            elif do_adapt and self.residual_fn is not None:
                 r = np.asarray(self.residual_fn(params, probe_X))
                 indicators = residual_indicators(self.network, params, probe_X, r)
                 marks = dorfler_mark(indicators, theta=theta, max_marks=max_marks)

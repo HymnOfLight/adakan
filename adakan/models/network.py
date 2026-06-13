@@ -162,6 +162,11 @@ class KANNetwork:
         new_params = {"coeffs": new_coeffs, "wb": list(params["wb"])}
         return new_params, old_len, c_new.shape[0]
 
+    def all_interval_midpoints(self, l: int, i: int, j: int):
+        """Midpoints of *every* interval of edge ``(l, i, j)`` (for uniform refinement)."""
+        return [self.edge_interval_midpoint(l, i, j, k)
+                for k in range(self.num_intervals(l, i, j))]
+
     def edge_interval_midpoint(self, l: int, i: int, j: int, interval: int) -> float:
         """Parametric midpoint of interval ``interval`` of edge ``(l, i, j)``.
 
