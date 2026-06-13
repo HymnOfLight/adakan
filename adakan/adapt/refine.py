@@ -14,7 +14,7 @@ from collections import defaultdict
 import jax
 import jax.numpy as jnp
 
-__all__ = ["apply_refinement", "zeros_like_params"]
+__all__ = ["apply_refinement", "apply_uniform_refinement", "zeros_like_params"]
 
 
 def zeros_like_params(params):
@@ -61,6 +61,33 @@ def apply_refinement(network, params, opt_state, marks):
             params, _, _ = network.refine_edge(params, l, i, j, u)
             n_inserted += 1
         changed.add((l, i, j))
+
+    if opt_state is not None:
+        new_m = _migrate_moment(opt_state.m, network, params, changed)
+        new_v = _migrate_moment(opt_state.v, network, params, changed)
+        opt_state = opt_state.replace(m=new_m, v=new_v)
+
+    return params, opt_state, {"n_inserted": n_inserted, "n_edges": len(changed)}
+
+
+def apply_uniform_refinement(network, params, opt_state):
+    """Global *uniform* grid extension: insert a knot in the middle of every
+    interval of every edge.
+
+    This is the jaxKAN-style baseline against which AdaKAN's *local* refinement
+    is compared (the only difference between the two is uniform vs. local).
+    """
+    changed = set()
+    n_inserted = 0
+    for l in range(network.n_layers):
+        for i in range(network.sizes[l]):
+            for j in range(network.sizes[l + 1]):
+                # Midpoints from the current knot vector, then insert all.
+                us = network.all_interval_midpoints(l, i, j)
+                for u in us:
+                    params, _, _ = network.refine_edge(params, l, i, j, u)
+                    n_inserted += 1
+                changed.add((l, i, j))
 
     if opt_state is not None:
         new_m = _migrate_moment(opt_state.m, network, params, changed)

@@ -6,6 +6,6 @@ indicators drive knot clustering toward the singularity (the 1-D theory anchor
 of the plan, claim C3).
 """
 
-from . import poisson1d
+from . import poisson1d, metrics, elliptic2d, b1_lshape, b2_interface
 
-__all__ = ["poisson1d"]
+__all__ = ["poisson1d", "metrics", "elliptic2d", "b1_lshape", "b2_interface"]

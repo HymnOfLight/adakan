@@ -31,8 +31,8 @@ clustering toward a singularity.
 | `adakan.models` | ✅ implemented + tested | `SplineEdge`, `SplineKANLayer`, and trainable `KANNetwork` with per-edge knot vectors + lossless `refine_edge` |
 | `adakan.bench` | ✅ implemented + tested | B1 (L-shape corner), B2 (circular interface) exact solutions + SymPy symbolic verification |
 | `adakan.losses` | ✅ implemented + tested | autodiff differential operators, strong-form PDE residual, hard-Dirichlet (distance-function) wrappers, gradient-norm λ-balancing |
-| `adakan.adapt` | ✅ implemented + tested | residual-attribution indicators (ESTIMATE), Dörfler marking (MARK), Boehm refinement with optimizer-moment migration (REFINE), least-squares coarsening (COARSEN), and the `AdaKANSolver` driver |
-| `adakan.exp` | 🟡 1-D demo | `poisson1d`: singular Poisson, full adaptive solve; 2-D B1–B3 harness is next |
+| `adakan.adapt` | ✅ implemented + tested | residual-attribution indicators (ESTIMATE), Dörfler marking (MARK), Boehm refinement with optimizer-moment migration (REFINE), least-squares coarsening (COARSEN), uniform-extension baseline, and the `AdaKANSolver` driver |
+| `adakan.exp` | ✅ 1-D + 2-D drivers | `poisson1d` (singular Poisson), `metrics` (rel L²/H¹/energy), `elliptic2d` (generic 2-D Poisson driver, local vs. uniform modes), `b1_lshape` (corner singularity), `b2_interface` (piecewise interface). B3 holes harness + statistical protocol next |
 
 ### End-to-end demonstration (1-D singular Poisson)
 
@@ -52,6 +52,25 @@ into a **geometric cascade toward the singularity**
 (`[0.031, 0.0625, 0.125, 0.25, 0.375, 0.5, 0.75]`) — the behaviour the plan's
 1-D approximation-rate proposition (claim C3) predicts, obtained here purely
 from the PDE residual indicator with no knowledge of where the singularity is.
+
+### 2-D drivers (B1 corner, B2 interface)
+
+`adakan.exp.elliptic2d` is a geometry-agnostic 2-D Poisson driver with soft
+Dirichlet BCs and a single switch (`adapt_mode="local"` for AdaKAN vs.
+`"uniform"` for the jaxKAN-style global-extension baseline), enabling the
+parameter-matched comparison of the plan (claim C2).
+
+* `adakan.exp.b1_lshape` solves the L-shape corner singularity
+  `u = r^{2/3} sin(2θ/3)`. A representative adaptive run reaches
+  `rel_l2 ≈ 0.03` and places ~60% of its first-layer interior knots within `0.3`
+  of the reentrant corner — residual-driven clustering toward the corner.
+* `adakan.exp.b2_interface` implements the plan's **piecewise interface scheme**
+  (one KAN per subdomain coupled by `[u]=0`, `[a∂ₙu]=0` on the circular
+  interface). The piecewise strong-form residual is verified to vanish
+  (`< 1e-8`) on the analytic solution.
+
+Both are tested by fast unit tests (sampling, geometry, residual correctness)
+plus `slow`-marked end-to-end smoke solves.
 
 ## Installation
 
@@ -125,7 +144,7 @@ adakan/
   losses/    operators.py, bc.py, balance.py
   adapt/     estimate.py, mark.py, refine.py, coarsen.py, loop.py
   bench/     b1_lshape.py, b2_interface.py, symbolic.py
-  exp/       poisson1d.py
+  exp/       poisson1d.py, metrics.py, elliptic2d.py, b1_lshape.py, b2_interface.py
 tests/
 ```
 

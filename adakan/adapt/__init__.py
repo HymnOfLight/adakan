@@ -11,7 +11,7 @@
 
 from .estimate import residual_indicators, flatten_indicators
 from .mark import dorfler_mark
-from .refine import apply_refinement, zeros_like_params
+from .refine import apply_refinement, apply_uniform_refinement, zeros_like_params
 from .coarsen import apply_coarsening
 from .loop import AdaKANSolver, AdamState
 
@@ -20,6 +20,7 @@ __all__ = [
     "flatten_indicators",
     "dorfler_mark",
     "apply_refinement",
+    "apply_uniform_refinement",
     "zeros_like_params",
     "apply_coarsening",
     "AdaKANSolver",
