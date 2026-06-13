@@ -10,5 +10,6 @@
 
 from .edge import SplineEdge, silu
 from .kan import SplineKANLayer
+from .network import KANNetwork
 
-__all__ = ["SplineEdge", "silu", "SplineKANLayer"]
+__all__ = ["SplineEdge", "silu", "SplineKANLayer", "KANNetwork"]

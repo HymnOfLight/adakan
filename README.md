@@ -20,19 +20,38 @@ training resumes seamlessly.
 
 ## Status
 
-This commit lands the **foundation** (plan weeks W3–W6): a verified spline core,
-the KAN edge built on it, the analytic benchmark definitions, and the mandatory
-unit tests. The residual-driven adaptive loop (`adapt/`), PINN losses
-(`losses/`), and the experiment harness (`exp/`) are the next milestones.
+The verified spline core (plan weeks W3–W6) and the **residual-driven adaptive
+loop** (plan weeks W7–W11, the core algorithmic contribution) are implemented
+and tested, together with an end-to-end 1-D demonstration showing knots
+clustering toward a singularity.
 
 | Module | Status | Contents |
 | --- | --- | --- |
 | `adakan.splines` | ✅ implemented + tested | non-uniform B-spline evaluation, analytic derivatives, Boehm lossless insertion, least-squares knot removal |
-| `adakan.models` | ✅ implemented + tested | `SplineEdge` (KAN edge with `refine`/`coarsen`), minimal `SplineKANLayer` |
+| `adakan.models` | ✅ implemented + tested | `SplineEdge`, `SplineKANLayer`, and trainable `KANNetwork` with per-edge knot vectors + lossless `refine_edge` |
 | `adakan.bench` | ✅ implemented + tested | B1 (L-shape corner), B2 (circular interface) exact solutions + SymPy symbolic verification |
-| `adakan.adapt` | ⏳ next | residual indicator, Dörfler marking, refiner, coarsener |
-| `adakan.losses` | ⏳ next | strong-form / energy residual, hard-BC wrapper, λ-balancing |
-| `adakan.exp` | ⏳ next | frozen configs, seeds, Pareto-curve harness |
+| `adakan.losses` | ✅ implemented + tested | autodiff differential operators, strong-form PDE residual, hard-Dirichlet (distance-function) wrappers, gradient-norm λ-balancing |
+| `adakan.adapt` | ✅ implemented + tested | residual-attribution indicators (ESTIMATE), Dörfler marking (MARK), Boehm refinement with optimizer-moment migration (REFINE), least-squares coarsening (COARSEN), and the `AdaKANSolver` driver |
+| `adakan.exp` | 🟡 1-D demo | `poisson1d`: singular Poisson, full adaptive solve; 2-D B1–B3 harness is next |
+
+### End-to-end demonstration (1-D singular Poisson)
+
+`adakan.exp.poisson1d` solves `-u'' = f` on `(0,1)` with exact solution
+`u = x^{1.5}` (so `u''` blows up like `x^{-1/2}` at the origin). Running the
+adaptive loop:
+
+```python
+import jax; jax.config.update("jax_enable_x64", True)
+from adakan.exp import poisson1d
+res = poisson1d.solve(n_intervals=4, outer_cycles=4, inner_steps=120, verbose=True)
+print(res["rel_l2"], res["interior_knots"])
+```
+
+drives the relative L² error from ~0.2 to ~8e-4 while the interior knots migrate
+into a **geometric cascade toward the singularity**
+(`[0.031, 0.0625, 0.125, 0.25, 0.375, 0.5, 0.75]`) — the behaviour the plan's
+1-D approximation-rate proposition (claim C3) predicts, obtained here purely
+from the PDE residual indicator with no knowledge of where the singularity is.
 
 ## Installation
 
@@ -77,7 +96,8 @@ python -m adakan.bench.symbolic
 ## Tests
 
 ```bash
-pytest
+pytest                 # full suite (includes a ~40s end-to-end adaptive solve)
+pytest -m "not slow"   # fast subset only
 ```
 
 The suite covers, among others:
@@ -87,17 +107,25 @@ The suite covers, among others:
 * **Boehm insertion losslessness** (`‖φ_before − φ_after‖∞ < 1e-12`), including
   repeated insertion and preservation of derivatives;
 * knot-removal least-squares projection with roll-back;
-* edge `refine` losslessness with the SiLU residual branch active;
+* edge / network `refine` losslessness with the SiLU residual branch active;
 * **symbolic** confirmation that B1 is harmonic and B2 satisfies its PDE and
-  the `[u]=0`, `[a ∂ₙu]=0` transmission conditions.
+  the `[u]=0`, `[a ∂ₙu]=0` transmission conditions;
+* autodiff differential operators (gradient, Laplacian, residuals) against
+  manufactured solutions; hard-Dirichlet boundary satisfaction;
+* residual-attribution indicators concentrating where the residual is large,
+  Dörfler bulk marking, refinement losslessness + optimizer-moment migration;
+* an **end-to-end adaptive solve** asserting error reduction and knot clustering.
 
 ## Layout
 
 ```
 adakan/
   splines/   bspline.py, insert.py, remove.py
-  models/    edge.py, kan.py
+  models/    edge.py, kan.py, network.py
+  losses/    operators.py, bc.py, balance.py
+  adapt/     estimate.py, mark.py, refine.py, coarsen.py, loop.py
   bench/     b1_lshape.py, b2_interface.py, symbolic.py
+  exp/       poisson1d.py
 tests/
 ```
 
