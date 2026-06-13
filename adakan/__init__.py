@@ -17,7 +17,7 @@ Currently implemented (foundation / W3--W6 of the plan):
   verification.
 """
 
-from . import splines, models, bench
+from . import splines, models, bench, losses, adapt, exp
 
-__all__ = ["splines", "models", "bench"]
-__version__ = "0.0.1"
+__all__ = ["splines", "models", "bench", "losses", "adapt", "exp"]
+__version__ = "0.0.2"

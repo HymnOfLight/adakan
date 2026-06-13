@@ -28,3 +28,6 @@ include = ["adakan*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "slow: end-to-end / training tests that take tens of seconds",
+]
