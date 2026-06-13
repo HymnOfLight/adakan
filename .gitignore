@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# JAX / experiment artefacts
+*.npz
+*.npy
+runs/
+outputs/
+
+# LaTeX build artefacts (keep the .tex source)
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
